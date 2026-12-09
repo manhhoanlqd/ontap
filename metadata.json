@@ -1,0 +1,6 @@
+{
+  "name": "ÔN TẬP THÔNG MINH – THCS LÊ QUÝ ĐÔN",
+  "description": "Học đúng trọng tâm – Luyện đúng dạng bài – Tự tin chinh phục điểm cao! Nền tảng ôn tập thông minh theo ma trận đề kiểm tra cho giáo viên và học sinh trường THCS Lê Quý Đôn.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

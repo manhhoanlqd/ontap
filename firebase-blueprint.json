@@ -1,0 +1,269 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized teacher/administrator account record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "addedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private student or teacher account profile with cumulative study stats.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["student", "teacher"] },
+        "activeCourseId": { "type": "string", "maxLength": 128 },
+        "totalPoints": { "type": "number" },
+        "totalAttempted": { "type": "number" },
+        "totalCorrect": { "type": "number" },
+        "badges": { "type": "array" },
+        "completedTopicIds": { "type": "array" },
+        "completedProblemTypeIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "studentCode", "fullName", "className", "email", "role", "totalPoints", "totalAttempted", "totalCorrect", "badges", "completedTopicIds", "completedProblemTypeIds", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "A complete exam-matrix-driven study course for any Vietnamese school subject and grade.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "textbookSeries": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "examType": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "knowledgeScope": { "type": "string", "maxLength": 2000 },
+        "durationMinutes": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "matrixSummary": { "type": "object" },
+        "published": { "type": "boolean" },
+        "answersPublished": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "subject", "grade", "textbookSeries", "examType", "knowledgeScope", "durationMinutes", "totalScore", "matrixSummary", "published", "answersPublished", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Topic": {
+      "title": "Topic",
+      "description": "A knowledge map topic & core textbook summary within a course.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderIndex": { "type": "number" },
+        "chapterName": { "type": "string", "maxLength": 250 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "lessonName": { "type": "string", "maxLength": 300 },
+        "learningObjectives": { "type": "array" },
+        "coreKnowledge": { "type": "string", "maxLength": 8000 },
+        "definitions": { "type": "array" },
+        "formulasAndRules": { "type": "array" },
+        "mustRemember": { "type": "array" },
+        "commonMistakes": { "type": "array" },
+        "examples": { "type": "array" },
+        "weightPercent": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "orderIndex", "chapterName", "title", "lessonName", "learningObjectives", "coreKnowledge", "definitions", "formulasAndRules", "mustRemember", "commonMistakes", "examples", "weightPercent", "published", "updatedAt"]
+    },
+    "ProblemType": {
+      "title": "ProblemType",
+      "description": "A matrix problem type containing all 8 required pedagogical sections.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "topicId": { "type": "string", "maxLength": 128 },
+        "orderIndex": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "requiredKnowledge": { "type": "string", "maxLength": 3000 },
+        "identificationSigns": { "type": "string", "maxLength": 2000 },
+        "solutionMethod": { "type": "string", "maxLength": 3000 },
+        "steps": { "type": "array" },
+        "workedExample": { "type": "object" },
+        "commonMistakes": { "type": "array" },
+        "answerCheckTips": { "type": "array" },
+        "cognitiveLevels": { "type": "array" },
+        "questionCountInMatrix": { "type": "number" },
+        "scoreWeight": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "topicId", "orderIndex", "name", "requiredKnowledge", "identificationSigns", "solutionMethod", "steps", "workedExample", "commonMistakes", "answerCheckTips", "cognitiveLevels", "questionCountInMatrix", "scoreWeight", "published", "updatedAt"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "A practice question in the course question bank with full step-by-step explanation.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "topicId": { "type": "string", "maxLength": 128 },
+        "problemTypeId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["foundation", "by_type"] },
+        "difficulty": { "type": "string", "enum": ["nhan_biet", "thong_hieu", "van_dung", "van_dung_cao"] },
+        "questionFormat": { "type": "string", "enum": ["multiple_choice", "true_false", "short_answer", "essay"] },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "options": { "type": "array" },
+        "correctAnswer": { "type": "string", "maxLength": 2000 },
+        "stepByStepSolution": { "type": "string", "maxLength": 5000 },
+        "whyCorrect": { "type": "string", "maxLength": 2500 },
+        "commonMistakeAnalysis": { "type": "string", "maxLength": 2500 },
+        "keyTakeaway": { "type": "string", "maxLength": 1500 },
+        "points": { "type": "number" },
+        "approved": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "topicId", "problemTypeId", "category", "difficulty", "questionFormat", "prompt", "options", "correctAnswer", "stepByStepSolution", "whyCorrect", "commonMistakeAnalysis", "keyTakeaway", "points", "approved", "published", "updatedAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "A complete matrix-aligned practice/mock exam.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examNumber": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "durationMinutes": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "structureSummary": { "type": "object" },
+        "questions": { "type": "array" },
+        "answersApproved": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "examNumber", "title", "description", "durationMinutes", "totalScore", "structureSummary", "questions", "answersApproved", "published", "createdAt", "updatedAt"]
+    },
+    "PracticeAttempt": {
+      "title": "PracticeAttempt",
+      "description": "Immutable log of a student practice session.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 40 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "maxLength": 100 },
+        "topicId": { "type": "string", "maxLength": 128 },
+        "topicName": { "type": "string", "maxLength": 250 },
+        "problemTypeId": { "type": "string", "maxLength": 128 },
+        "problemTypeName": { "type": "string", "maxLength": 300 },
+        "difficulty": { "type": "string", "maxLength": 40 },
+        "totalQuestions": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "wrongCount": { "type": "number" },
+        "accuracyPercent": { "type": "number" },
+        "score": { "type": "number" },
+        "pointsEarned": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "wrongQuestionIds": { "type": "array" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "studentCode", "studentName", "className", "courseId", "subject", "topicId", "topicName", "problemTypeId", "problemTypeName", "difficulty", "totalQuestions", "correctCount", "wrongCount", "accuracyPercent", "score", "pointsEarned", "durationSeconds", "wrongQuestionIds", "completedAt"]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Immutable log of a student exam attempt (practice or mock test).",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 40 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "maxLength": 100 },
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examTitle": { "type": "string", "maxLength": 250 },
+        "mode": { "type": "string", "enum": ["practice", "mock_test"] },
+        "totalQuestions": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "wrongCount": { "type": "number" },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "accuracyPercent": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "topicBreakdown": { "type": "array" },
+        "difficultyBreakdown": { "type": "array" },
+        "wrongQuestionIds": { "type": "array" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "studentCode", "studentName", "className", "courseId", "subject", "examId", "examTitle", "mode", "totalQuestions", "correctCount", "wrongCount", "score", "maxScore", "accuracyPercent", "durationSeconds", "topicBreakdown", "difficultyBreakdown", "wrongQuestionIds", "completedAt"]
+    },
+    "TeacherSettings": {
+      "title": "TeacherSettings",
+      "description": "Teacher-only Google Sheets integration and school settings.",
+      "type": "object",
+      "properties": {
+        "appsScriptUrl": { "type": "string", "maxLength": 500 },
+        "sheetName": { "type": "string", "maxLength": 200 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "autoSyncEnabled": { "type": "boolean" },
+        "lastSyncStatus": { "type": "string", "enum": ["idle", "connected", "error"] },
+        "lastSyncMessage": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appsScriptUrl", "sheetName", "schoolName", "autoSyncEnabled", "lastSyncStatus", "lastSyncMessage", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized teachers/admins who can manage content, students, and settings."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Student and teacher user profiles, strictly readable only by owner or teacher."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Exam-matrix courses. Students can only read published courses."
+    },
+    "/courses/{courseId}/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/Topic" },
+      "description": "Knowledge map topics inside a course."
+    },
+    "/courses/{courseId}/problemTypes/{typeId}": {
+      "schema": { "$ref": "#/entities/ProblemType" },
+      "description": "Problem types derived from the exam matrix."
+    },
+    "/courses/{courseId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Question bank items. Students can only read approved & published questions."
+    },
+    "/courses/{courseId}/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Complete matrix-aligned practice & mock exams."
+    },
+    "/practiceAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/PracticeAttempt" },
+      "description": "Immutable student practice logs isolated per student."
+    },
+    "/examAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/ExamAttempt" },
+      "description": "Immutable student exam logs isolated per student."
+    },
+    "/teacherSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/TeacherSettings" },
+      "description": "Teacher-only Google Sheets Apps Script configuration."
+    }
+  }
+}

@@ -1,0 +1,530 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isTeacher() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'manhhoancntt@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isCoursePublished(courseId) {
+      return exists(/databases/$(database)/documents/courses/$(courseId)) &&
+        get(/databases/$(database)/documents/courses/$(courseId)).data.published == true;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBoundedMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // 3. Entity Validation Blueprints (synchronized with firebase-blueprint.json)
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'studentCode', 'fullName', 'className', 'email', 'role',
+          'totalPoints', 'totalAttempted', 'totalCorrect',
+          'badges', 'completedTopicIds', 'completedProblemTypeIds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'studentCode', 'fullName', 'className', 'email', 'role',
+          'activeCourseId', 'totalPoints', 'totalAttempted', 'totalCorrect',
+          'badges', 'completedTopicIds', 'completedProblemTypeIds',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.studentCode is string && data.studentCode.size() >= 2 && data.studentCode.size() <= 40 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.className is string && data.className.size() >= 1 && data.className.size() <= 40 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.role in ['student', 'teacher'] &&
+        (!('activeCourseId' in data) || (data.activeCourseId is string && data.activeCourseId.size() <= 128)) &&
+        data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 1000000 &&
+        data.totalAttempted is number && data.totalAttempted >= 0 && data.totalAttempted <= 100000 &&
+        data.totalCorrect is number && data.totalCorrect >= 0 && data.totalCorrect <= data.totalAttempted &&
+        isBoundedStringList(data.badges, 50) &&
+        isBoundedStringList(data.completedTopicIds, 200) &&
+        isBoundedStringList(data.completedProblemTypeIds, 300) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCourse(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'subject', 'grade', 'textbookSeries', 'examType',
+          'knowledgeScope', 'durationMinutes', 'totalScore', 'matrixSummary',
+          'published', 'answersPublished', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subject', 'grade', 'textbookSeries', 'examType',
+          'knowledgeScope', 'durationMinutes', 'totalScore', 'matrixSummary',
+          'published', 'answersPublished', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 30 &&
+        data.textbookSeries is string && data.textbookSeries.size() >= 1 && data.textbookSeries.size() <= 150 &&
+        data.examType is string && data.examType.size() >= 1 && data.examType.size() <= 100 &&
+        data.knowledgeScope is string && data.knowledgeScope.size() <= 2000 &&
+        data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 240 &&
+        data.totalScore is number && data.totalScore >= 1 && data.totalScore <= 100 &&
+        data.matrixSummary is map &&
+        data.published is bool &&
+        data.answersPublished is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTopic(data) {
+      return data.keys().hasAll([
+          'courseId', 'orderIndex', 'chapterName', 'title', 'lessonName',
+          'learningObjectives', 'coreKnowledge', 'definitions', 'formulasAndRules',
+          'mustRemember', 'commonMistakes', 'examples', 'weightPercent',
+          'published', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'courseId', 'orderIndex', 'chapterName', 'title', 'lessonName',
+          'learningObjectives', 'coreKnowledge', 'definitions', 'formulasAndRules',
+          'mustRemember', 'commonMistakes', 'examples', 'weightPercent',
+          'published', 'updatedAt'
+        ]) &&
+        isValidId(data.courseId) &&
+        data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 200 &&
+        data.chapterName is string && data.chapterName.size() <= 250 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 250 &&
+        data.lessonName is string && data.lessonName.size() <= 300 &&
+        isBoundedStringList(data.learningObjectives, 30) &&
+        data.coreKnowledge is string && data.coreKnowledge.size() <= 8000 &&
+        isBoundedStringList(data.definitions, 40) &&
+        isBoundedStringList(data.formulasAndRules, 40) &&
+        isBoundedStringList(data.mustRemember, 30) &&
+        isBoundedStringList(data.commonMistakes, 30) &&
+        isBoundedMapList(data.examples, 15) &&
+        data.weightPercent is number && data.weightPercent >= 0 && data.weightPercent <= 100 &&
+        data.published is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProblemType(data) {
+      return data.keys().hasAll([
+          'courseId', 'topicId', 'orderIndex', 'name', 'requiredKnowledge',
+          'identificationSigns', 'solutionMethod', 'steps', 'workedExample',
+          'commonMistakes', 'answerCheckTips', 'cognitiveLevels',
+          'questionCountInMatrix', 'scoreWeight', 'published', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'courseId', 'topicId', 'orderIndex', 'name', 'requiredKnowledge',
+          'identificationSigns', 'solutionMethod', 'steps', 'workedExample',
+          'commonMistakes', 'answerCheckTips', 'cognitiveLevels',
+          'questionCountInMatrix', 'scoreWeight', 'published', 'updatedAt'
+        ]) &&
+        isValidId(data.courseId) &&
+        data.topicId is string && data.topicId.size() <= 128 &&
+        data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 300 &&
+        data.requiredKnowledge is string && data.requiredKnowledge.size() <= 3000 &&
+        data.identificationSigns is string && data.identificationSigns.size() <= 2000 &&
+        data.solutionMethod is string && data.solutionMethod.size() <= 3000 &&
+        isBoundedStringList(data.steps, 20) &&
+        data.workedExample is map &&
+        isBoundedStringList(data.commonMistakes, 20) &&
+        isBoundedStringList(data.answerCheckTips, 20) &&
+        isBoundedStringList(data.cognitiveLevels, 10) &&
+        data.questionCountInMatrix is number && data.questionCountInMatrix >= 0 && data.questionCountInMatrix <= 100 &&
+        data.scoreWeight is number && data.scoreWeight >= 0 && data.scoreWeight <= 100 &&
+        data.published is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll([
+          'courseId', 'topicId', 'problemTypeId', 'category', 'difficulty',
+          'questionFormat', 'prompt', 'options', 'correctAnswer',
+          'stepByStepSolution', 'whyCorrect', 'commonMistakeAnalysis',
+          'keyTakeaway', 'points', 'approved', 'published', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'courseId', 'topicId', 'problemTypeId', 'category', 'difficulty',
+          'questionFormat', 'prompt', 'options', 'correctAnswer',
+          'stepByStepSolution', 'whyCorrect', 'commonMistakeAnalysis',
+          'keyTakeaway', 'points', 'approved', 'published', 'updatedAt'
+        ]) &&
+        isValidId(data.courseId) &&
+        data.topicId is string && data.topicId.size() <= 128 &&
+        data.problemTypeId is string && data.problemTypeId.size() <= 128 &&
+        data.category in ['foundation', 'by_type'] &&
+        data.difficulty in ['nhan_biet', 'thong_hieu', 'van_dung', 'van_dung_cao'] &&
+        data.questionFormat in ['multiple_choice', 'true_false', 'short_answer', 'essay'] &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 4000 &&
+        isBoundedStringList(data.options, 8) &&
+        data.correctAnswer is string && data.correctAnswer.size() <= 2000 &&
+        data.stepByStepSolution is string && data.stepByStepSolution.size() <= 5000 &&
+        data.whyCorrect is string && data.whyCorrect.size() <= 2500 &&
+        data.commonMistakeAnalysis is string && data.commonMistakeAnalysis.size() <= 2500 &&
+        data.keyTakeaway is string && data.keyTakeaway.size() <= 1500 &&
+        data.points is number && data.points >= 0 && data.points <= 20 &&
+        data.approved is bool &&
+        data.published is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExam(data) {
+      return data.keys().hasAll([
+          'courseId', 'examNumber', 'title', 'description', 'durationMinutes',
+          'totalScore', 'structureSummary', 'questions', 'answersApproved',
+          'published', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'courseId', 'examNumber', 'title', 'description', 'durationMinutes',
+          'totalScore', 'structureSummary', 'questions', 'answersApproved',
+          'published', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.courseId) &&
+        data.examNumber is number && data.examNumber >= 1 && data.examNumber <= 50 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 250 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 240 &&
+        data.totalScore is number && data.totalScore >= 1 && data.totalScore <= 100 &&
+        data.structureSummary is map &&
+        isBoundedMapList(data.questions, 60) &&
+        data.answersApproved is bool &&
+        data.published is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPracticeAttempt(data) {
+      return data.keys().hasAll([
+          'studentUid', 'studentCode', 'studentName', 'className', 'courseId',
+          'subject', 'topicId', 'topicName', 'problemTypeId', 'problemTypeName',
+          'difficulty', 'totalQuestions', 'correctCount', 'wrongCount',
+          'accuracyPercent', 'score', 'pointsEarned', 'durationSeconds',
+          'wrongQuestionIds', 'completedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentUid', 'studentCode', 'studentName', 'className', 'courseId',
+          'subject', 'topicId', 'topicName', 'problemTypeId', 'problemTypeName',
+          'difficulty', 'totalQuestions', 'correctCount', 'wrongCount',
+          'accuracyPercent', 'score', 'pointsEarned', 'durationSeconds',
+          'wrongQuestionIds', 'completedAt'
+        ]) &&
+        isValidId(data.studentUid) &&
+        data.studentCode is string && data.studentCode.size() <= 40 &&
+        data.studentName is string && data.studentName.size() <= 120 &&
+        data.className is string && data.className.size() <= 40 &&
+        isValidId(data.courseId) &&
+        data.subject is string && data.subject.size() <= 100 &&
+        data.topicId is string && data.topicId.size() <= 128 &&
+        data.topicName is string && data.topicName.size() <= 250 &&
+        data.problemTypeId is string && data.problemTypeId.size() <= 128 &&
+        data.problemTypeName is string && data.problemTypeName.size() <= 300 &&
+        data.difficulty is string && data.difficulty.size() <= 40 &&
+        data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 100 &&
+        data.correctCount is number && data.correctCount >= 0 && data.correctCount <= data.totalQuestions &&
+        data.wrongCount is number && data.wrongCount >= 0 && data.wrongCount <= data.totalQuestions &&
+        data.accuracyPercent is number && data.accuracyPercent >= 0 && data.accuracyPercent <= 100 &&
+        data.score is number && data.score >= 0 && data.score <= 100 &&
+        data.pointsEarned is number && data.pointsEarned >= 0 && data.pointsEarned <= 5000 &&
+        data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+        isBoundedStringList(data.wrongQuestionIds, 100) &&
+        data.completedAt is timestamp;
+    }
+
+    function isValidExamAttempt(data) {
+      return data.keys().hasAll([
+          'studentUid', 'studentCode', 'studentName', 'className', 'courseId',
+          'subject', 'examId', 'examTitle', 'mode', 'totalQuestions',
+          'correctCount', 'wrongCount', 'score', 'maxScore', 'accuracyPercent',
+          'durationSeconds', 'topicBreakdown', 'difficultyBreakdown',
+          'wrongQuestionIds', 'completedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentUid', 'studentCode', 'studentName', 'className', 'courseId',
+          'subject', 'examId', 'examTitle', 'mode', 'totalQuestions',
+          'correctCount', 'wrongCount', 'score', 'maxScore', 'accuracyPercent',
+          'durationSeconds', 'topicBreakdown', 'difficultyBreakdown',
+          'wrongQuestionIds', 'completedAt'
+        ]) &&
+        isValidId(data.studentUid) &&
+        data.studentCode is string && data.studentCode.size() <= 40 &&
+        data.studentName is string && data.studentName.size() <= 120 &&
+        data.className is string && data.className.size() <= 40 &&
+        isValidId(data.courseId) &&
+        data.subject is string && data.subject.size() <= 100 &&
+        isValidId(data.examId) &&
+        data.examTitle is string && data.examTitle.size() <= 250 &&
+        data.mode in ['practice', 'mock_test'] &&
+        data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 100 &&
+        data.correctCount is number && data.correctCount >= 0 && data.correctCount <= data.totalQuestions &&
+        data.wrongCount is number && data.wrongCount >= 0 && data.wrongCount <= data.totalQuestions &&
+        data.score is number && data.score >= 0 && data.score <= 100 &&
+        data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 100 &&
+        data.accuracyPercent is number && data.accuracyPercent >= 0 && data.accuracyPercent <= 100 &&
+        data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+        isBoundedMapList(data.topicBreakdown, 30) &&
+        isBoundedMapList(data.difficultyBreakdown, 10) &&
+        isBoundedStringList(data.wrongQuestionIds, 100) &&
+        data.completedAt is timestamp;
+    }
+
+    function isValidTeacherSettings(data) {
+      return data.keys().hasAll([
+          'appsScriptUrl', 'sheetName', 'schoolName', 'autoSyncEnabled',
+          'lastSyncStatus', 'lastSyncMessage', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'appsScriptUrl', 'sheetName', 'schoolName', 'autoSyncEnabled',
+          'lastSyncStatus', 'lastSyncMessage', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.appsScriptUrl is string && data.appsScriptUrl.size() <= 500 &&
+        data.sheetName is string && data.sheetName.size() <= 200 &&
+        data.schoolName is string && data.schoolName.size() <= 200 &&
+        data.autoSyncEnabled is bool &&
+        data.lastSyncStatus in ['idle', 'connected', 'error'] &&
+        data.lastSyncMessage is string && data.lastSyncMessage.size() <= 500 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isTeacher());
+      allow list: if isTeacher();
+      allow create: if isTeacher() && isValidId(adminId) && isValidAdminRecord(incoming()) &&
+        incoming().uid == adminId && incoming().createdAt == request.time;
+      allow update: if isTeacher() && isValidId(adminId) && isValidAdminRecord(incoming()) &&
+        incoming().uid == existing().uid && incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName']);
+      allow delete: if isTeacher() && isValidId(adminId);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isTeacher());
+      allow list: if isTeacher();
+      allow create: if isVerifiedUser() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'student' || isTeacher());
+      allow update: if isVerifiedUser() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isTeacher() ||
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentCode', 'fullName', 'className', 'activeCourseId',
+              'totalPoints', 'totalAttempted', 'totalCorrect',
+              'badges', 'completedTopicIds', 'completedProblemTypeIds', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isTeacher() && isValidId(userId);
+    }
+
+    match /courses/{courseId} {
+      allow get: if isSignedIn() && isValidId(courseId) && (isTeacher() || existing().published == true);
+      allow list: if isSignedIn() && (isTeacher() || resource.data.published == true);
+      allow create: if isTeacher() && isValidId(courseId) && isValidCourse(incoming()) &&
+        incoming().id == courseId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isTeacher() && isValidId(courseId) && isValidCourse(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subject', 'grade', 'textbookSeries', 'examType',
+          'knowledgeScope', 'durationMinutes', 'totalScore', 'matrixSummary',
+          'published', 'answersPublished', 'updatedAt'
+        ]);
+      allow delete: if isTeacher() && isValidId(courseId);
+
+      match /topics/{topicId} {
+        allow get: if isSignedIn() && isValidId(courseId) && isValidId(topicId) &&
+          (isTeacher() || (existing().published == true && isCoursePublished(courseId)));
+        allow list: if isSignedIn() && isValidId(courseId) &&
+          (isTeacher() || (resource.data.published == true && isCoursePublished(courseId)));
+        allow create: if isTeacher() && isValidId(courseId) && isValidId(topicId) &&
+          isValidTopic(incoming()) && incoming().courseId == courseId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/courses/$(courseId));
+        allow update: if isTeacher() && isValidId(courseId) && isValidId(topicId) &&
+          isValidTopic(incoming()) && incoming().courseId == existing().courseId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'orderIndex', 'chapterName', 'title', 'lessonName', 'learningObjectives',
+            'coreKnowledge', 'definitions', 'formulasAndRules', 'mustRemember',
+            'commonMistakes', 'examples', 'weightPercent', 'published', 'updatedAt'
+          ]);
+        allow delete: if isTeacher() && isValidId(courseId) && isValidId(topicId);
+      }
+
+      match /problemTypes/{typeId} {
+        allow get: if isSignedIn() && isValidId(courseId) && isValidId(typeId) &&
+          (isTeacher() || (existing().published == true && isCoursePublished(courseId)));
+        allow list: if isSignedIn() && isValidId(courseId) &&
+          (isTeacher() || (resource.data.published == true && isCoursePublished(courseId)));
+        allow create: if isTeacher() && isValidId(courseId) && isValidId(typeId) &&
+          isValidProblemType(incoming()) && incoming().courseId == courseId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/courses/$(courseId));
+        allow update: if isTeacher() && isValidId(courseId) && isValidId(typeId) &&
+          isValidProblemType(incoming()) && incoming().courseId == existing().courseId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'topicId', 'orderIndex', 'name', 'requiredKnowledge', 'identificationSigns',
+            'solutionMethod', 'steps', 'workedExample', 'commonMistakes', 'answerCheckTips',
+            'cognitiveLevels', 'questionCountInMatrix', 'scoreWeight', 'published', 'updatedAt'
+          ]);
+        allow delete: if isTeacher() && isValidId(courseId) && isValidId(typeId);
+      }
+
+      match /questions/{questionId} {
+        allow get: if isSignedIn() && isValidId(courseId) && isValidId(questionId) &&
+          (isTeacher() || (existing().published == true && existing().approved == true && isCoursePublished(courseId)));
+        allow list: if isSignedIn() && isValidId(courseId) &&
+          (isTeacher() || (resource.data.published == true && resource.data.approved == true && isCoursePublished(courseId)));
+        allow create: if isTeacher() && isValidId(courseId) && isValidId(questionId) &&
+          isValidQuestion(incoming()) && incoming().courseId == courseId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/courses/$(courseId));
+        allow update: if isTeacher() && isValidId(courseId) && isValidId(questionId) &&
+          isValidQuestion(incoming()) && incoming().courseId == existing().courseId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'topicId', 'problemTypeId', 'category', 'difficulty', 'questionFormat',
+            'prompt', 'options', 'correctAnswer', 'stepByStepSolution', 'whyCorrect',
+            'commonMistakeAnalysis', 'keyTakeaway', 'points', 'approved', 'published', 'updatedAt'
+          ]);
+        allow delete: if isTeacher() && isValidId(courseId) && isValidId(questionId);
+      }
+
+      match /exams/{examId} {
+        allow get: if isSignedIn() && isValidId(courseId) && isValidId(examId) &&
+          (isTeacher() || (existing().published == true && isCoursePublished(courseId)));
+        allow list: if isSignedIn() && isValidId(courseId) &&
+          (isTeacher() || (resource.data.published == true && isCoursePublished(courseId)));
+        allow create: if isTeacher() && isValidId(courseId) && isValidId(examId) &&
+          isValidExam(incoming()) && incoming().courseId == courseId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/courses/$(courseId));
+        allow update: if isTeacher() && isValidId(courseId) && isValidId(examId) &&
+          isValidExam(incoming()) && incoming().courseId == existing().courseId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'examNumber', 'title', 'description', 'durationMinutes', 'totalScore',
+            'structureSummary', 'questions', 'answersApproved', 'published', 'updatedAt'
+          ]);
+        allow delete: if isTeacher() && isValidId(courseId) && isValidId(examId);
+      }
+    }
+
+    match /practiceAttempts/{attemptId} {
+      allow get: if isSignedIn() && isValidId(attemptId) &&
+        (isTeacher() || existing().studentUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isTeacher() || resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(attemptId) &&
+        isValidPracticeAttempt(incoming()) &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().completedAt == request.time &&
+        exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+      allow update: if isTeacher() && isValidId(attemptId) &&
+        isValidPracticeAttempt(incoming()) &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().completedAt == existing().completedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['score', 'pointsEarned']);
+      allow delete: if isTeacher() && isValidId(attemptId);
+    }
+
+    match /examAttempts/{attemptId} {
+      allow get: if isSignedIn() && isValidId(attemptId) &&
+        (isTeacher() || existing().studentUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isTeacher() || resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(attemptId) &&
+        isValidExamAttempt(incoming()) &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().completedAt == request.time &&
+        exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+      allow update: if isTeacher() && isValidId(attemptId) &&
+        isValidExamAttempt(incoming()) &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().completedAt == existing().completedAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['score', 'accuracyPercent']);
+      allow delete: if isTeacher() && isValidId(attemptId);
+    }
+
+    match /teacherSettings/{settingId} {
+      allow get: if isTeacher() && isValidId(settingId);
+      allow list: if isTeacher();
+      allow create: if isTeacher() && isValidId(settingId) &&
+        isValidTeacherSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isTeacher() && isValidId(settingId) &&
+        isValidTeacherSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'appsScriptUrl', 'sheetName', 'schoolName', 'autoSyncEnabled',
+          'lastSyncStatus', 'lastSyncMessage', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isTeacher() && isValidId(settingId);
+    }
+  }
+}
