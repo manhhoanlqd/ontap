@@ -25,26 +25,53 @@ const BOOTSTRAPPED_TEACHER_EMAIL = 'manhhoancntt@gmail.com';
 const MODEL_NAME = 'gemini-4-hydrogen';
 const FALLBACK_MODEL_NAME = 'gemini-3.1-flash-lite';
 
-// Load Firebase public config for ID token verification via Identity Toolkit
-let firebaseWebApiKey = '';
+// Load Firebase public config for ID token verification via Identity Toolkit & stateless admin lookup
+let firebaseWebApiKey = (process.env.FIREBASE_WEB_API_KEY || '').trim();
+let firebaseProjectId = '';
+let firestoreDatabaseId = '(default)';
 try {
-  const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
-  if (fs.existsSync(cfgPath)) {
+  const candidatePaths = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+  ];
+  const cfgPath = candidatePaths.find((p) => fs.existsSync(p));
+  if (cfgPath) {
     const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    firebaseWebApiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey : '';
+    if (!firebaseWebApiKey && typeof parsed.apiKey === 'string') {
+      firebaseWebApiKey = parsed.apiKey;
+    }
+    if (typeof parsed.projectId === 'string') {
+      firebaseProjectId = parsed.projectId;
+    }
+    if (typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()) {
+      firestoreDatabaseId = parsed.firestoreDatabaseId.trim();
+    }
   }
 } catch (err) {
   console.error('Failed to read firebase-applet-config.json:', err);
 }
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+let cachedAiClient: GoogleGenAI | null = null;
+function getAiClient(): GoogleGenAI {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    throw new Error(
+      'Máy chủ chưa cấu hình GEMINI_API_KEY. Nếu bạn đang chạy trên Vercel, hãy vào Project Settings > Environment Variables để thêm GEMINI_API_KEY rồi Redeploy.',
+    );
+  }
+  if (!cachedAiClient) {
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAiClient;
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -104,6 +131,7 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUser | nu
 
 interface AuthedRequest extends express.Request {
   authUser?: VerifiedUser;
+  authIdToken?: string;
 }
 
 async function requireAuth(
@@ -128,6 +156,7 @@ async function requireAuth(
     return;
   }
   req.authUser = user;
+  req.authIdToken = idToken;
   next();
 }
 
@@ -139,16 +168,42 @@ function isServerTeacher(user: VerifiedUser, teacherClaimUid?: string): boolean 
   return false;
 }
 
-function requireTeacher(
+async function checkFirestoreAdminDoc(uid: string, idToken: string): Promise<boolean> {
+  if (!firebaseProjectId || !idToken || !uid) return false;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/admins/${encodeURIComponent(uid)}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (resp.ok) {
+      runtimeAuthorizedTeacherUids.add(uid);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function requireTeacher(
   req: AuthedRequest,
   res: express.Response,
   next: express.NextFunction,
 ) {
-  if (!req.authUser || !isServerTeacher(req.authUser)) {
+  if (!req.authUser) {
     res.status(403).json({ error: 'Chức năng này chỉ dành cho tài khoản Giáo viên.' });
     return;
   }
-  next();
+  if (isServerTeacher(req.authUser)) {
+    next();
+    return;
+  }
+  // Stateless fallback for serverless environments (e.g. Vercel cold starts)
+  if (req.authIdToken && (await checkFirestoreAdminDoc(req.authUser.uid, req.authIdToken))) {
+    next();
+    return;
+  }
+  res.status(403).json({ error: 'Chức năng này chỉ dành cho tài khoản Giáo viên.' });
 }
 
 // Strict SSRF allowlist for Google Apps Script URLs only
@@ -307,6 +362,7 @@ let primaryCooldownUntil = 0;
 async function generateContentWithRetry(
   params: GenerateContentParameters,
 ): Promise<GenerateContentResponse> {
+  const ai = getAiClient();
   const isPrimaryTarget = params.model === MODEL_NAME;
   const skipPrimary = isPrimaryTarget && Date.now() < primaryCooldownUntil;
   let lastError: unknown;
@@ -399,11 +455,18 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
-async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: '6mb' }));
+export const app = express();
+app.use(express.json({ limit: '6mb' }));
 
-  // Sync teacher UID allowlist from primary admin so additional teachers can call teacher AI endpoints
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    hasGeminiKey: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+    hasFirebaseConfig: Boolean(firebaseWebApiKey),
+  });
+});
+
+// Sync teacher UID allowlist from primary admin so additional teachers can call teacher AI endpoints
   app.post('/api/admin/sync-teachers', requireAuth, requireTeacher, (req: AuthedRequest, res) => {
     const uids = Array.isArray(req.body?.teacherUids) ? req.body.teacherUids : [];
     runtimeAuthorizedTeacherUids.clear();
@@ -1364,9 +1427,11 @@ Hãy nhận xét ngắn gọn, khích lệ và chính xác bài làm của học
     },
   );
 
-  // Vite dev middleware or static dist serving
+async function startServer() {
+  // Vite dev middleware or static dist serving (non-Vercel standalone runtime)
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = await import(/* @vite-ignore */ vitePkg);
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1385,4 +1450,8 @@ Hãy nhận xét ngắn gọn, khích lệ và chính xác bài làm của học
   });
 }
 
-void startServer();
+if (!process.env.VERCEL) {
+  void startServer();
+}
+
+export default app;

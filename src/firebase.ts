@@ -96,10 +96,20 @@ export async function safeParseJson<T = Record<string, unknown>>(
 ): Promise<T> {
   const raw = await resp.text();
   const trimmed = raw.trim();
+  if (resp.status === 413) {
+    throw new Error(
+      'Tổng dung lượng tệp tải lên vượt quá giới hạn máy chủ (tối đa ~4MB trên Vercel). Vui lòng nén nhỏ tệp hoặc dán nội dung ma trận trực tiếp.',
+    );
+  }
   if (!trimmed) {
     throw new Error(`${fallbackError} (HTTP ${resp.status})`);
   }
   if (trimmed.startsWith('<')) {
+    if (resp.status === 200) {
+      throw new Error(
+        'Máy chủ API (/api) chưa được kích hoạt trên tên miền này (nhận phản hồi HTML thay vì JSON). Hãy đảm bảo bạn đã đẩy mã mới nhất (gồm api/index.ts và vercel.json) và cấu hình GEMINI_API_KEY trên Vercel rồi Redeploy.',
+      );
+    }
     throw new Error(
       `Kết nối máy chủ bị gián đoạn hoặc quá thời gian chờ (HTTP ${resp.status}). Vui lòng tải lại trang và thử lại.`,
     );
