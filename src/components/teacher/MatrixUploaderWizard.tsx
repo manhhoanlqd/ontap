@@ -362,16 +362,55 @@ export const MatrixUploaderWizard: React.FC<MatrixUploaderWizardProps> = ({
         }
       };
 
-      appendLog(`Bước 3/4: Đang tạo bài tập củng cố cơ bản cho ${savedTopics.length} chủ đề...`);
+      const postJsonWithRetry = async <T,>(
+        url: string,
+        payload: Record<string, unknown>,
+        fallbackError: string,
+        maxRetries = 2,
+      ): Promise<T | null> => {
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          try {
+            const freshHeaders = await getAuthHeader();
+            const resp = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...freshHeaders },
+              body: JSON.stringify(payload),
+            });
+            if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < maxRetries) {
+              await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+              continue;
+            }
+            const data = await safeParseJson<T & { error?: string }>(resp, fallbackError);
+            if (!resp.ok) {
+              if (attempt < maxRetries && resp.status >= 500) {
+                await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+                continue;
+              }
+              throw new Error(data.error || fallbackError);
+            }
+            return data;
+          } catch (err) {
+            if (attempt < maxRetries) {
+              await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+              continue;
+            }
+            const msg = err instanceof Error ? err.message : fallbackError;
+            appendLog(`Cảnh báo: ${msg} (hệ thống tiếp tục phần tiếp theo...)`);
+            return null;
+          }
+        }
+        return null;
+      };
+
       for (let i = 0; i < savedTopics.length; i++) {
         const t = savedTopics[i];
-        const qResp = await fetch('/api/ai/generate-questions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({ courseMeta, mode: 'foundation', topic: t }),
-        });
-        const qData = await safeParseJson<{ questions?: Array<Record<string, unknown>> }>(qResp);
-        if (qResp.ok && Array.isArray(qData.questions)) {
+        appendLog(`Bước 3/4: Đang tạo bài tập củng cố cho Chủ đề ${i + 1}/${savedTopics.length}: ${t.title}...`);
+        const qData = await postJsonWithRetry<{ questions?: Array<Record<string, unknown>> }>(
+          '/api/ai/generate-questions',
+          { courseMeta, mode: 'foundation', topic: t },
+          `Không thể tạo bài tập củng cố cho chủ đề "${t.title}".`,
+        );
+        if (qData && Array.isArray(qData.questions) && qData.questions.length > 0) {
           await saveGeneratedQuestions(qData.questions, t.id, 'foundation', 'foundation');
         }
       }
@@ -384,43 +423,57 @@ export const MatrixUploaderWizard: React.FC<MatrixUploaderWizardProps> = ({
         const pt = savedTypes[i];
         const t = savedTopics.find((x) => x.id === pt.topicId) || savedTopics[0];
         const needVDC = matrixHasVDC && pt.cognitiveLevels.includes('van_dung_cao');
+        const levelBatches: Array<{ level: DifficultyLevel; count: number; label: string }> = [
+          { level: 'nhan_biet', count: 5, label: '5 Nhận biết' },
+          { level: 'thong_hieu', count: 5, label: '5 Thông hiểu' },
+          { level: 'van_dung', count: 5, label: '5 Vận dụng' },
+        ];
+        if (needVDC) {
+          levelBatches.push({ level: 'van_dung_cao', count: 3, label: '3 Vận dụng cao' });
+        }
+
         appendLog(
           `Đang tạo ngân hàng câu hỏi (5 NB + 5 TH + 5 VD${needVDC ? ' + 3 VDC' : ''}) cho Dạng ${i + 1}/${savedTypes.length}: ${pt.name}...`,
         );
-        const qResp = await fetch('/api/ai/generate-questions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({
-            courseMeta,
-            mode: 'by_type',
-            topic: t,
-            problemType: pt,
-            includeAdvanced: needVDC,
-          }),
-        });
-        const qData = await safeParseJson<{ questions?: Array<Record<string, unknown>> }>(qResp);
-        if (qResp.ok && Array.isArray(qData.questions)) {
-          await saveGeneratedQuestions(qData.questions, pt.topicId, pt.id, 'by_type');
+
+        // Split into fast 3–5 question batches per difficulty to stay well below serverless timeouts
+        for (const batch of levelBatches) {
+          const qData = await postJsonWithRetry<{ questions?: Array<Record<string, unknown>> }>(
+            '/api/ai/generate-questions',
+            {
+              courseMeta,
+              mode: 'by_type',
+              topic: t,
+              problemType: pt,
+              difficultyBatch: batch.level,
+              count: batch.count,
+            },
+            `Không thể tạo nhóm ${batch.label} cho dạng "${pt.name}".`,
+          );
+          if (qData && Array.isArray(qData.questions) && qData.questions.length > 0) {
+            await saveGeneratedQuestions(qData.questions, pt.topicId, pt.id, 'by_type');
+          }
         }
       }
 
-      // Step 4: Generate 5 complete matrix-aligned practice exams
+      // Step 4: Generate complete matrix-aligned practice exams
       const totalExams = Math.max(5, Math.min(10, examCountToBuild));
       for (let num = 1; num <= totalExams; num++) {
         appendLog(`Bước 4/4: Đang biên soạn Đề ôn tập số ${num}/${totalExams} chuẩn cấu trúc ma trận...`);
-        const exResp = await fetch('/api/ai/generate-exam', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({
+        const exData = await postJsonWithRetry<{
+          exam?: { title?: string; description?: string; questions?: Array<Record<string, unknown>> };
+        }>(
+          '/api/ai/generate-exam',
+          {
             courseMeta,
             matrixSummary: analysis,
             topics: savedTopics,
             problemTypes: savedTypes,
             examNumber: num,
-          }),
-        });
-        const exData = await safeParseJson<{ exam?: { title?: string; description?: string; questions?: Array<Record<string, unknown>> } }>(exResp);
-        if (exResp.ok && exData.exam && Array.isArray(exData.exam.questions)) {
+          },
+          `Không thể biên soạn Đề ôn tập số ${num}.`,
+        );
+        if (exData && exData.exam && Array.isArray(exData.exam.questions)) {
           const exId = sanitizeId(`exam_${num}`);
           const qs = exData.exam.questions.slice(0, 60).map((q: Record<string, unknown>, idx: number) => ({
             id: `eq_${num}_${idx + 1}`,

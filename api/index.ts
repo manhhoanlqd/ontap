@@ -374,21 +374,47 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`DEADLINE_EXCEEDED: ${label} exceeded ${timeoutMs}ms`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 let primaryCooldownUntil = 0;
 
 async function generateContentWithRetry(
   params: GenerateContentParameters,
 ): Promise<GenerateContentResponse> {
   const ai = getAiClient();
+  const isVercel = Boolean(process.env.VERCEL);
   const isPrimaryTarget = params.model === MODEL_NAME;
   const skipPrimary = isPrimaryTarget && Date.now() < primaryCooldownUntil;
   let lastError: unknown;
 
+  const primaryTimeoutMs = isVercel ? 25_000 : 50_000;
+  const fallbackTimeoutMs = isVercel ? 24_000 : 45_000;
+
   if (!skipPrimary) {
-    const maxPrimaryAttempts = 2;
+    const maxPrimaryAttempts = isVercel ? 1 : 2;
     for (let attempt = 1; attempt <= maxPrimaryAttempts; attempt++) {
       try {
-        return await ai.models.generateContent(params);
+        return await withTimeout(
+          ai.models.generateContent(params),
+          primaryTimeoutMs,
+          `Gemini ${params.model}`,
+        );
       } catch (err) {
         lastError = err;
         if (isModelNotFoundError(err)) {
@@ -413,13 +439,13 @@ async function generateContentWithRetry(
     }
   }
 
-  // Fallback to free-tier lite model on transient overload or unavailable model alias
+  // Fallback to free-tier lite model on transient overload, timeout, or unavailable model alias
   if (params.model !== FALLBACK_MODEL_NAME) {
     if (!skipPrimary) {
       console.log(
-        `[Gemini] Switching to ${FALLBACK_MODEL_NAME} due to temporary unavailability on ${params.model}.`,
+        `[Gemini] Switching to ${FALLBACK_MODEL_NAME} due to slow/unavailable response on ${params.model}.`,
       );
-      await sleep(500);
+      await sleep(isVercel ? 200 : 500);
     }
     const { thinkingConfig: _unusedThinkingConfig, ...restConfig } = params.config || {};
     const fallbackParams: GenerateContentParameters = {
@@ -428,15 +454,20 @@ async function generateContentWithRetry(
       config: restConfig,
     };
 
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    const maxFallbackAttempts = isVercel ? 1 : 2;
+    for (let attempt = 1; attempt <= maxFallbackAttempts; attempt++) {
       try {
-        return await ai.models.generateContent(fallbackParams);
+        return await withTimeout(
+          ai.models.generateContent(fallbackParams),
+          fallbackTimeoutMs,
+          `Gemini ${FALLBACK_MODEL_NAME}`,
+        );
       } catch (err) {
         lastError = err;
-        if (!isTransientGeminiError(err) || attempt === 2) {
+        if (!isTransientGeminiError(err) || attempt === maxFallbackAttempts) {
           throw err;
         }
-        await sleep(1500);
+        await sleep(1200);
       }
     }
   }
@@ -470,6 +501,13 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
       status: 503,
       message:
         'Máy chủ AI Google đang có lượng truy cập cao tạm thời (lỗi 503). Hệ thống đã tự động thử lại nhưng vẫn đang bận — vui lòng đợi khoảng 15–30 giây rồi bấm thử lại.',
+    };
+  }
+  if (lower.includes('deadline_exceeded') || lower.includes('etimedout')) {
+    return {
+      status: 504,
+      message:
+        'Phản hồi AI chậm hơn dự kiến (quá thời gian chờ). Hệ thống đang tự động thử lại, hoặc bạn có thể bấm thử lại sau giây lát.',
     };
   }
   return {
@@ -987,22 +1025,37 @@ NGUYÊN TẮC BẮT BUỘC: Bám sát bộ sách "${analysis.textbookSeries}", k
   },
 );
 
-// 3. GENERATE QUESTION BANK (Foundation per topic OR 5+5+5(+VDC) per Problem Type)
+// 3. GENERATE QUESTION BANK (Foundation per topic OR batched 5+5+5(+VDC) per Problem Type)
 app.post('/api/ai/generate-questions', requireAuth, requireTeacher, async (req: AuthedRequest, res) => {
   try {
-    const { courseMeta, mode, topic, problemType, includeAdvanced } = req.body || {};
+    const { courseMeta, mode, topic, problemType, includeAdvanced, difficultyBatch, count } =
+      req.body || {};
     if (!courseMeta || !mode) {
       res.status(400).json({ error: 'Thiếu thông tin để tạo ngân hàng câu hỏi.' });
       return;
     }
 
+    const difficultyLabelMap: Record<string, string> = {
+      nhan_biet: 'Nhận biết / Cơ bản',
+      thong_hieu: 'Thông hiểu',
+      van_dung: 'Vận dụng',
+      van_dung_cao: 'Vận dụng cao',
+    };
+
     let taskInstructions = '';
     if (mode === 'foundation') {
       taskInstructions = `Tạo bộ 6 bài tập CỦNG CỐ KIẾN THỨC CƠ BẢN cho chủ đề "${topic?.title}" (${topic?.lessonName}):
-- 2 câu Nhận biết (ghi nhớ khái niệm/công thức)
-- 2 câu Thông hiểu (áp dụng trực tiếp)
-- 2 câu Vận dụng cơ bản
+- 2 câu Nhận biết (difficulty: "nhan_biet")
+- 2 câu Thông hiểu (difficulty: "thong_hieu")
+- 2 câu Vận dụng cơ bản (difficulty: "van_dung")
 Kết hợp đa dạng hình thức (trắc nghiệm 4 lựa chọn, đúng/sai hoặc trả lời ngắn phù hợp môn ${courseMeta.subject}).`;
+    } else if (
+      typeof difficultyBatch === 'string' &&
+      difficultyBatch in difficultyLabelMap
+    ) {
+      const targetCount = Math.min(8, Math.max(2, Number(count) || 5));
+      taskInstructions = `Tạo ĐÚNG ${targetCount} bài tập mức độ ${difficultyLabelMap[difficultyBatch]} (tất cả đều có difficulty: "${difficultyBatch}") cho DẠNG BÀI "${problemType?.name}" thuộc chủ đề "${topic?.title}".
+Các câu hỏi phải ĐA DẠNG ngữ cảnh, số liệu, hình thức (linh hoạt giữa multiple_choice, short_answer, true_false, essay phù hợp ma trận), KHÔNG lặp lại máy móc!`;
     } else {
       const advNote = includeAdvanced
         ? '\n- 3 bài tập Vận dụng cao (difficulty: "van_dung_cao")'
@@ -1024,20 +1077,20 @@ ${taskInstructions}
 YÊU CẦU CHẤT LƯỢNG CHO MỖI BÀI TẬP:
 1. Kiểm tra kỹ phép tính và tính đúng đắn khoa học trước khi xuất đáp án.
 2. Quy chuẩn định dạng theo questionFormat:
-   - "multiple_choice": options có đúng 4 phương án rõ ràng (không cần tiền tố A./B./C./D. hoặc đồng nhất), correctAnswer là nội dung chính xác của 1 trong 4 options (hoặc chữ cái A/B/C/D). Để hệ thống chấm tự động chính xác tuyệt đối, hãy đặt options là ["A. ...", "B. ...", "C. ...", "D. ..."] và correctAnswer chỉ là đúng 1 ký tự "A", "B", "C" hoặc "D".
+   - "multiple_choice": đặt options là ["A. ...", "B. ...", "C. ...", "D. ..."] và correctAnswer chỉ là đúng 1 ký tự "A", "B", "C" hoặc "D".
    - "true_false": options có đúng 4 mệnh đề ["a) ...", "b) ...", "c) ...", "d) ..."], correctAnswer có dạng chuỗi 4 ký tự Đ/S phân cách bằng dấu phẩy ví dụ "Đ,S,Đ,S".
    - "short_answer": options là mảng rỗng [], correctAnswer là đáp số ngắn gọn chuẩn xác (vd: "12", "-3/2", "45 độ").
    - "essay": options là mảng rỗng [], correctAnswer là kết luận/đáp số chính của bài tự luận.
-3. MỖI câu đều phải đầy đủ 6 phần: prompt, correctAnswer, stepByStepSolution (hướng dẫn giải từng bước rõ ràng), whyCorrect (giải thích vì sao đáp án đúng), commonMistakeAnalysis (phân tích lỗi sai học sinh thường mắc), keyTakeaway (kiến thức cần ghi nhớ sau câu này).
+3. MỖI câu đều phải có đủ 6 phần SÚC TÍCH, DỄ HIỂU (mỗi mục 1–3 câu ngắn gọn, đi thẳng trọng tâm): prompt, correctAnswer, stepByStepSolution, whyCorrect, commonMistakeAnalysis, keyTakeaway.
 4. Sử dụng LaTeX trong $...$ cho công thức Toán/Lý/Hóa nếu cần.`;
 
     const response = await generateContentWithRetry({
       model: MODEL_NAME,
       contents: prompt,
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         systemInstruction:
-          'Bạn là chuyên gia ra đề và biên soạn ngân hàng bài tập phổ thông Việt Nam. Tuyệt đối không tạo câu hỏi sai kiến thức hoặc đáp án thiếu căn cứ.',
+          'Bạn là chuyên gia ra đề và biên soạn ngân hàng bài tập phổ thông Việt Nam. Trình bày ngắn gọn, chuẩn xác khoa học, tuyệt đối không tạo đáp án sai.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1121,7 +1174,7 @@ Quy chuẩn:
       model: MODEL_NAME,
       contents: prompt,
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -1193,15 +1246,16 @@ YÊU CẦU NGHIÊM NGẶT:
    - true_false: options ["a) ...", "b) ...", "c) ...", "d) ..."], correctAnswer dạng "Đ,S,Đ,S".
    - short_answer: options [], correctAnswer là đáp số chính xác ngắn gọn.
    - essay: options [], correctAnswer là kết quả/ý chính chốt điểm, stepByStepSolution trình bày biểu điểm từng bước rõ ràng.
-4. Gắn đúng topicId, topicName, problemTypeId từ danh sách trên cho từng câu hỏi.`;
+4. Gắn đúng topicId, topicName, problemTypeId từ danh sách trên cho từng câu hỏi.
+5. Viết lời giải (stepByStepSolution, whyCorrect, commonMistakeAnalysis, keyTakeaway) súc tích, rõ ý trong 1–3 câu để học sinh dễ ôn tập.`;
 
     const response = await generateContentWithRetry({
       model: MODEL_NAME,
       contents: prompt,
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         systemInstruction:
-          'Bạn là chuyên gia ra đề kiểm tra định kỳ cấp THCS/THPT Việt Nam. Đề kiểm tra phải chính xác tuyệt đối về kiến thức, tổng điểm khớp thang điểm ma trận và đầy đủ lời giải chi tiết.',
+          'Bạn là chuyên gia ra đề kiểm tra định kỳ cấp THCS/THPT Việt Nam. Đề kiểm tra phải chính xác tuyệt đối về kiến thức, tổng điểm khớp thang điểm ma trận và lời giải súc tích, rõ ràng.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
