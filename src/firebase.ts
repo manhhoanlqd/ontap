@@ -117,7 +117,18 @@ export async function safeParseJson<T = Record<string, unknown>>(
   try {
     return JSON.parse(trimmed) as T;
   } catch {
-    throw new Error(`${fallbackError} (HTTP ${resp.status})`);
+    if (trimmed.includes('FUNCTION_INVOCATION_TIMEOUT') || resp.status === 504) {
+      throw new Error(
+        'Yêu cầu xử lý AI vượt quá thời gian chờ của máy chủ (HTTP 504). Vui lòng giảm bớt số tệp đính kèm nặng hoặc thử lại.',
+      );
+    }
+    if (trimmed.includes('FUNCTION_INVOCATION_FAILED')) {
+      throw new Error(
+        'Máy chủ API trên Vercel gặp lỗi khởi chạy (FUNCTION_INVOCATION_FAILED - HTTP 500). Vui lòng cập nhật mã nguồn mới nhất rồi Redeploy trên Vercel.',
+      );
+    }
+    const snippet = trimmed.replace(/\s+/g, ' ').slice(0, 160);
+    throw new Error(`${fallbackError} (HTTP ${resp.status}${snippet ? `: ${snippet}` : ''})`);
   }
 }
 
